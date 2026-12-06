@@ -334,6 +334,7 @@ export async function resolve(ref) {
   const t0 = Date.now();
   tope = t0 + 15500;
   const { id } = trocear(ref);
+  try { kino.log("resolve inicio ref=" + ref); } catch (e) {}
   if (!id) throw kino.error("not_found", "ref sin id");
   const headers = { "User-Agent": UA };
 
@@ -392,8 +393,18 @@ export async function resolve(ref) {
     const stream = { url: p.url, mime: p.mime, headers, label: p.label };
     if (subtitles.length) stream.subtitles = subtitles;
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
+    if (/mpegurl/i.test(p.mime) && Date.now() - t0 < 9000) {
+      const dur = await duracionDe(p.url, headers);
+      try { kino.log("dur=" + Math.round(dur / 1000) + "s copias=" + copias.length); } catch (e) {}
+      if (dur > 60000) {
+        stream.durationMs = dur;
+        stream.skip = { endingStartMs: Math.max(15000, dur - 35000) };
+      }
+    }
+    try { kino.log("resolve ok " + (Date.now() - t0) + "ms copias=" + copias.length + " play=" + !!play + " per=" + !!per); } catch (e) {}
     return stream;
   }
+  try { kino.log("resolve SIN enlace " + (Date.now() - t0) + "ms play=" + !!play + " per=" + !!per + " lento=" + lento + " limitado=" + limitado); } catch (e) {}
   throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : "sin enlace", {
     userMessage: lento
       ? "PlayLatam está tardando mucho; vuelve a intentarlo en un momento."
