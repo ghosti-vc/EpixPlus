@@ -228,7 +228,7 @@ export async function episodes(ref) {
     }
   }
   caps = caps.filter((c) => c && Number.isFinite(Number(c.n))).sort((a, b) => Number(a.n) - Number(b.n));
-  try { kino.log("eps t=" + wanted + " caps=" + caps.length + " temps=" + nums.join(",") + " n=" + caps.map((c) => c.n).join(",") + " nombres=" + caps.slice(0, 3).map((c) => c.nombre).join("|")); } catch (e) {}
+  try { kino.log("eps t=" + wanted + " caps=" + caps.length); } catch (e) {}
 
   return {
     series: {
@@ -285,85 +285,12 @@ function urlsDe(o, key, depth, out) {
   return out;
 }
 
-const absoluta = (base, rel) => {
-  if (/^https?:\/\//i.test(rel)) return rel;
-  const b = String(base).replace(/[?#].*$/, "");
-  if (rel.charAt(0) === "/") {
-    const m = /^(https?:\/\/[^/]+)/i.exec(b);
-    return m ? m[1] + rel : b;
-  }
-  return b.slice(0, b.lastIndexOf("/") + 1) + rel;
-};
-
-async function duracionDe(url, headers) {
-  const h = { "User-Agent": UA, Referer: BASES[0] + "/", Accept: "*/*" };
-  const leer = async (u) => {
-    const r = await kino.fetch(u, { headers: h });
-    if (!r || r.status !== 200) return { status: r ? r.status : 0, t: "" };
-    return { status: 200, t: await cuerpo(r) };
-  };
-  try {
-    let x = await leer(url);
-    try { kino.log("m3u8=" + x.status + " len=" + x.t.length); } catch (e) {}
-    if (x.status !== 200 || !x.t) return 0;
-    if (/#EXT-X-STREAM-INF/i.test(x.t)) {
-      const lineas = x.t.split(/\r?\n/);
-      for (let i = 0; i < lineas.length; i++) {
-        if (/^#EXT-X-STREAM-INF/i.test(lineas[i])) {
-          const v = (lineas.slice(i + 1).find((l) => l && l.trim() && l.charAt(0) !== "#") || "").trim();
-          if (v) {
-            const y = await leer(absoluta(url, v));
-            if (y.status === 200 && y.t) x = y;
-          }
-          break;
-        }
-      }
-    }
-    let ms = 0;
-    const re = /#EXTINF:\s*([\d.]+)/g;
-    let m;
-    while ((m = re.exec(x.t))) ms += Number(m[1]) * 1000;
-    return Math.round(ms);
-  } catch (e) {
-    try { kino.log("duración fallo " + ((e && e.code) || e)); } catch (e2) {}
-    return 0;
-  }
-}
-
-async function radiografia(url) {
-  try {
-    const h = { "User-Agent": UA, Referer: BASES[0] + "/", Accept: "*/*" };
-    let r = await kino.fetch(url, { headers: h });
-    let t = r && r.status === 200 ? await cuerpo(r) : "";
-    if (/#EXT-X-STREAM-INF/i.test(t)) {
-      const ls = t.split(/\r?\n/);
-      const i = ls.findIndex((l) => /^#EXT-X-STREAM-INF/i.test(l));
-      const v = (ls.slice(i + 1).find((l) => l && l.trim() && l.charAt(0) !== "#") || "").trim();
-      if (v) { r = await kino.fetch(absoluta(url, v), { headers: h }); t = r && r.status === 200 ? await cuerpo(r) : ""; }
-    }
-    if (!t) { kino.log("radiografia vacia"); return; }
-    const ls = t.split(/\r?\n/).filter(Boolean);
-    const tags = [...new Set(ls.filter((l) => l.charAt(0) === "#").map((l) => l.split(/[:,]/)[0]))].join(" ");
-    const segs = ls.filter((l) => l.charAt(0) !== "#").length;
-    let dur = 0; const re = /#EXTINF:\s*([\d.]+)/g; let m;
-    while ((m = re.exec(t))) dur += Number(m[1]);
-    const tipo = (/#EXT-X-PLAYLIST-TYPE:(\w+)/.exec(t) || [])[1] || "-";
-    const objetivo = (/#EXT-X-TARGETDURATION:(\d+)/.exec(t) || [])[1] || "-";
-    const fin = /#EXT-X-ENDLIST/.test(t);
-    const ultima = ls[ls.length - 1].charAt(0) === "#" ? ls[ls.length - 1].split(/[:,]/)[0] : "segmento";
-    kino.log("radiografia endlist=" + fin + " tipo=" + tipo + " segs=" + segs + " dur=" + Math.round(dur) + "s target=" + objetivo + " ultima=" + ultima + " tags=" + tags);
-  } catch (e) {
-    try { kino.log("radiografia fallo " + ((e && e.message) || e)); } catch (e2) {}
-  }
-}
-
 export async function resolve(ref) {
   const t0 = Date.now();
   tope = t0 + 15500;
   const { id } = trocear(ref);
   if (!id) throw kino.error("not_found", "ref sin id");
   const headers = { "User-Agent": UA };
-  try { kino.log("resolve inicio ref=" + ref); } catch (e) {}
 
   let play = null, per = null, lento = false, limitado = false;
   try { play = await api("/vod/play?id=" + enc(id)); }
@@ -420,11 +347,8 @@ export async function resolve(ref) {
     const stream = { url: p.url, mime: p.mime, headers, label: p.label };
     if (subtitles.length) stream.subtitles = subtitles;
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
-    if (/mpegurl/i.test(p.mime) && Date.now() - t0 < 9000) await radiografia(p.url);
-    try { kino.log("resolve ok " + (Date.now() - t0) + "ms copias=" + copias.length); } catch (e) {}
     return stream;
   }
-  try { kino.log("resolve SIN enlace play=" + !!play + " per=" + !!per + " lento=" + lento + " limitado=" + limitado); } catch (e) {}
   throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : "sin enlace", {
     userMessage: lento
       ? "PlayLatam está tardando mucho; vuelve a intentarlo en un momento."
