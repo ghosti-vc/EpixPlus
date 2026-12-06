@@ -111,6 +111,8 @@ async function cred() {
   return "";
 }
 
+let tope = 0;
+
 async function api(path, retry = true) {
   const c = await cred();
   const ap = await aparato();
@@ -120,7 +122,10 @@ async function api(path, retry = true) {
   for (let i = 0; i < 3; i++) {
     r = await traer(path, h);
     if (r.status === 401 && retry) { await del("cred"); await del("sincred"); return api(path, false); }
-    if (r.status === 403 || r.status >= 500 || r.status === 0) { await kino.sleep(700 + i * 1000); continue; }
+    if (r.status === 403 || r.status >= 500 || r.status === 0) {
+      if (tope && Date.now() + 1800 > tope) break;
+      await kino.sleep(700 + i * 1000); continue;
+    }
     break;
   }
   if (r.status === 401) throw kino.error("auth_required", "credencial rechazada");
@@ -327,7 +332,9 @@ async function duracionDe(url, headers) {
 
 export async function resolve(ref) {
   const t0 = Date.now();
+  tope = t0 + 15500;
   const { id } = trocear(ref);
+  try { kino.log("resolve inicio ref=" + ref); } catch (e) {}
   if (!id) throw kino.error("not_found", "ref sin id");
   const headers = { "User-Agent": UA };
 
@@ -337,7 +344,7 @@ export async function resolve(ref) {
     if (e && e.code === "auth_required") throw e;
     if (e && e.code === "rate_limited") limitado = true;
     if (e && e.code === "timeout") lento = true;
-    await kino.sleep(1200);
+    if (Date.now() - t0 < 6000) await kino.sleep(800);
   }
 
   const alternativas = [];
@@ -351,10 +358,10 @@ export async function resolve(ref) {
 
   if (!directoPlay) {
     const sinLista = (o) => !o || urlsDe(o, "", 0, []).length === 0;
-    for (let i = 0; i < 6 && sinLista(per) && Date.now() - t0 < 22000; i++) {
+    for (let i = 0; i < 6 && sinLista(per) && Date.now() - t0 < 10500; i++) {
       try { per = await api("/vod/perelman?id=" + enc(id)); }
       catch (e) { if (e && e.code === "auth_required") throw e; }
-      if (sinLista(per)) await kino.sleep(2200);
+      if (sinLista(per) && Date.now() - t0 < 8500) await kino.sleep(1800);
     }
   }
 
@@ -386,7 +393,7 @@ export async function resolve(ref) {
     const stream = { url: p.url, mime: p.mime, headers, label: p.label };
     if (subtitles.length) stream.subtitles = subtitles;
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
-    if (/mpegurl/i.test(p.mime)) {
+    if (/mpegurl/i.test(p.mime) && Date.now() - t0 < 9000) {
       const dur = await duracionDe(p.url, headers);
       try { kino.log("dur=" + Math.round(dur / 1000) + "s copias=" + copias.length); } catch (e) {}
       if (dur > 60000) {
@@ -394,8 +401,10 @@ export async function resolve(ref) {
         stream.skip = { endingStartMs: Math.max(15000, dur - 35000) };
       }
     }
+    try { kino.log("resolve ok " + (Date.now() - t0) + "ms copias=" + copias.length + " play=" + !!play + " per=" + !!per); } catch (e) {}
     return stream;
   }
+  try { kino.log("resolve SIN enlace " + (Date.now() - t0) + "ms play=" + !!play + " per=" + !!per + " lento=" + lento + " limitado=" + limitado); } catch (e) {}
   throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : "sin enlace", {
     userMessage: lento
       ? "PlayLatam está tardando mucho; vuelve a intentarlo en un momento."
