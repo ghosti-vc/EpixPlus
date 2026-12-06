@@ -49,6 +49,13 @@ async function aparato() {
   return a;
 }
 
+async function cuerpo(r) {
+  try { if (r && typeof r.text === "function") return await r.text(); } catch (e) {}
+  if (r && typeof r.text === "string") return r.text;
+  if (r && typeof r.body === "string") return r.body;
+  return "";
+}
+
 async function traer(path, headers) {
   const pref = Number(await get("base"));
   const orden = [0, 1];
@@ -57,7 +64,7 @@ async function traer(path, headers) {
   for (const i of orden) {
     try {
       const r = await kino.fetch(BASES[i] + path, { headers });
-      const body = await r.text();
+      const body = await cuerpo(r);
       try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status); } catch (e) {}
       if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: r.status, body };
@@ -110,10 +117,10 @@ async function api(path, retry = true) {
   const h = { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA };
   if (c) h["X-Cred"] = c;
   let r = null;
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     r = await traer(path, h);
     if (r.status === 401 && retry) { await del("cred"); await del("sincred"); return api(path, false); }
-    if (r.status === 403 || r.status >= 500 || r.status === 0) { await kino.sleep(600 + i * 900); continue; }
+    if (r.status === 403 || r.status >= 500 || r.status === 0) { await kino.sleep(700 + i * 1000); continue; }
     break;
   }
   if (r.status === 401) throw kino.error("auth_required", "credencial rechazada");
@@ -284,18 +291,24 @@ const absoluta = (base, rel) => {
 };
 
 async function duracionDe(url, headers) {
+  const h = { "User-Agent": UA, Referer: BASES[0] + "/", Accept: "*/*" };
+  const leer = async (u) => {
+    const r = await kino.fetch(u, { headers: h });
+    if (!r || r.status !== 200) return { status: r ? r.status : 0, t: "" };
+    return { status: 200, t: await cuerpo(r) };
+  };
   try {
-    const r = await kino.fetch(url, { headers });
-    if (!r || r.status !== 200) return 0;
-    let t = String(r.text || "");
-    if (/#EXT-X-STREAM-INF/i.test(t)) {
-      const lineas = t.split(/\r?\n/);
+    let x = await leer(url);
+    try { kino.log("m3u8=" + x.status + " len=" + x.t.length); } catch (e) {}
+    if (x.status !== 200 || !x.t) return 0;
+    if (/#EXT-X-STREAM-INF/i.test(x.t)) {
+      const lineas = x.t.split(/\r?\n/);
       for (let i = 0; i < lineas.length; i++) {
         if (/^#EXT-X-STREAM-INF/i.test(lineas[i])) {
           const v = (lineas.slice(i + 1).find((l) => l && l.trim() && l.charAt(0) !== "#") || "").trim();
           if (v) {
-            const r2 = await kino.fetch(absoluta(url, v), { headers });
-            if (r2 && r2.status === 200) t = String(r2.text || "");
+            const y = await leer(absoluta(url, v));
+            if (y.status === 200 && y.t) x = y;
           }
           break;
         }
@@ -304,7 +317,7 @@ async function duracionDe(url, headers) {
     let ms = 0;
     const re = /#EXTINF:\s*([\d.]+)/g;
     let m;
-    while ((m = re.exec(t))) ms += Number(m[1]) * 1000;
+    while ((m = re.exec(x.t))) ms += Number(m[1]) * 1000;
     return Math.round(ms);
   } catch (e) {
     try { kino.log("duración fallo " + ((e && e.code) || e)); } catch (e2) {}
@@ -337,18 +350,11 @@ export async function resolve(ref) {
     ((typeof play.url === "string" && /^https?:\/\//i.test(play.url) && !esLocal(play.url)) || alternativas.length > 0);
 
   if (!directoPlay) {
-    try { per = await api("/vod/perelman?id=" + enc(id)); }
-    catch (e) {
-      if (e && e.code === "auth_required") throw e;
-      if (e && e.code === "rate_limited") limitado = true;
-      if (e && e.code === "timeout") lento = true;
-    }
     const sinLista = (o) => !o || urlsDe(o, "", 0, []).length === 0;
-    const pendiente = (o) => !!o && typeof o.estado === "string" && /prepar|proces|espera|pend|cola|gener|carg|intent|subi/i.test(o.estado);
-    for (let i = 0; i < 5 && sinLista(per) && pendiente(per) && Date.now() - t0 < 13000; i++) {
-      await kino.sleep(3000);
+    for (let i = 0; i < 6 && sinLista(per) && Date.now() - t0 < 22000; i++) {
       try { per = await api("/vod/perelman?id=" + enc(id)); }
-      catch (e) { if (e && e.code === "auth_required") throw e; break; }
+      catch (e) { if (e && e.code === "auth_required") throw e; }
+      if (sinLista(per)) await kino.sleep(2200);
     }
   }
 
@@ -382,11 +388,11 @@ export async function resolve(ref) {
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
     if (/mpegurl/i.test(p.mime)) {
       const dur = await duracionDe(p.url, headers);
+      try { kino.log("dur=" + Math.round(dur / 1000) + "s copias=" + copias.length); } catch (e) {}
       if (dur > 60000) {
         stream.durationMs = dur;
         stream.skip = { endingStartMs: Math.max(15000, dur - 35000) };
       }
-      try { kino.log("dur=" + Math.round(dur / 1000) + "s copias=" + copias.length); } catch (e) {}
     }
     return stream;
   }
