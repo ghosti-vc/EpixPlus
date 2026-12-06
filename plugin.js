@@ -4,7 +4,6 @@ const VER = "186";
 const HLS = "application/vnd.apple.mpegurl";
 const enc = encodeURIComponent;
 
-// La llave va sellada en kino-plugin.json (secreto "llave").
 function llave() {
   return kino.secret("llave");
 }
@@ -232,7 +231,18 @@ export async function episodes(ref) {
       caps = capsDe(y, wanted);
     }
   }
-  try { kino.log("eps temporadas=" + nums.join(",") + " t=" + wanted + " caps=" + caps.length); } catch (e) {}
+  caps = caps.filter((c) => c && Number.isFinite(Number(c.n))).sort((a, b) => Number(a.n) - Number(b.n));
+
+  try { kino.log("eps t=" + wanted + " caps=" + caps.length + " orden=" + caps.slice(0, 5).map((c) => c.n).join(",")); } catch (e) {}
+  try { kino.log("cap ejemplo " + JSON.stringify(caps[0] || {}).slice(0, 300)); } catch (e) {}
+
+  const dur = {};
+  for (const c of caps) {
+    const m = Number(c.duracion_min || c.duracion || c.minutos || 0);
+    if (m > 0) dur[c.id] = m;
+  }
+  await set("dur", JSON.stringify(dur));
+
   return {
     series: {
       title: x.nombre,
@@ -249,6 +259,7 @@ export async function episodes(ref) {
       number: Number(c.n),
       title: c.nombre || "Capítulo " + c.n,
       still: fondo(c.id),
+      runtimeMinutes: dur[c.id] || undefined,
     })),
     seasons: temporadas.map((t) => ({
       id: "s" + t.n,
@@ -284,6 +295,15 @@ function urlsDe(o, key, depth, out) {
     Object.keys(o).forEach((k) => urlsDe(o[k], key ? key + "." + k : k, depth + 1, out));
   }
   return out;
+}
+
+async function duracionDe(id) {
+  try {
+    const d = JSON.parse((await get("dur")) || "{}");
+    const m = Number(d[id] || 0);
+    if (m > 0) return Math.round(m * 60000);
+  } catch (e) {}
+  return undefined;
 }
 
 export async function resolve(ref) {
@@ -351,9 +371,11 @@ export async function resolve(ref) {
   if (copias.length) {
     const p = copias[0];
     const stream = { url: p.url, mime: p.mime, headers, label: p.label };
+    const dur = await duracionDe(id);
+    if (dur) stream.durationMs = dur;
     if (subtitles.length) stream.subtitles = subtitles;
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
-    try { kino.log("copias=" + copias.length + " principal=" + p.label); } catch (e) {}
+    try { kino.log("copias=" + copias.length + " dur=" + (dur || 0)); } catch (e) {}
     return stream;
   }
   throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : "sin enlace", {
