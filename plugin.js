@@ -197,6 +197,7 @@ export async function home() {
 }
 
 export async function search(query) {
+  await null; // nunca lances antes del primer await
   const q = String((query && query.q) || (typeof query === "string" ? query : "") || "").trim();
   if (!q) return [];
   const j = await api("/vod/buscar?q=" + enc(q));
@@ -206,6 +207,7 @@ export async function search(query) {
 }
 
 export async function episodes(ref) {
+  await null; // nunca lances antes del primer await
   const { id, temp } = trocear(ref);
   if (!id) throw kino.error("not_found", "ref sin id");
   const x = await api("/vod/titulo?id=" + enc(id));
@@ -286,7 +288,11 @@ function urlsDe(o, key, depth, out) {
   return out;
 }
 
+// El sitio dice en "estado" qué pasa con el capítulo: listo, en_cola, preparando, sin_respuesta...
+const PENDIENTE = /prepar|proces|espera|pend|cola|gener|carg|intent|subi|sin_respuesta/i;
+
 export async function resolve(ref) {
+  await null; // nunca lances antes del primer await
   const t0 = Date.now();
   const { id } = trocear(ref);
   if (!id) throw kino.error("not_found", "ref sin id");
@@ -300,6 +306,25 @@ export async function resolve(ref) {
     if (e && e.code === "timeout") lento = true;
   }
 
+  // ¿play trajo un enlace de verdad? (la dirección 127.0.0.1 es de relleno y no sirve)
+  const realUrl = (p) => !!p &&
+    ((typeof p.url === "string" && /^https?:\/\//i.test(p.url) && !esLocal(p.url)) ||
+      (Array.isArray(p.alternativas) && p.alternativas.some((a) => a && a.url && !esLocal(a.url))));
+  try { kino.log("play real=" + realUrl(play) + " sin_xuper=" + String(play && play.sin_xuper).slice(0, 40)); } catch (e) {}
+  // El enlace directo (un archivo .ts que se pide por rangos) adelanta rápido y avisa bien cuando
+  // termina; la lista HLS no. Si play aún no lo trae, vuelve a preguntar un par de veces.
+  for (let i = 0; i < 2 && !realUrl(play) && Date.now() - t0 < 5500; i++) {
+    await kino.sleep(2500);
+    try {
+      play = await api("/vod/play?id=" + enc(id));
+      try { kino.log("play reintento " + (i + 1) + " real=" + realUrl(play)); } catch (e) {}
+    } catch (e) {
+      if (e && e.code === "auth_required") throw e;
+      if (e && e.code === "rate_limited") limitado = true;
+      if (e && e.code === "timeout") lento = true;
+    }
+  }
+
   const alternativas = [];
   if (play) for (const a of play.alternativas || [])
     if (a && a.url && !esLocal(a.url))
@@ -309,6 +334,9 @@ export async function resolve(ref) {
   const directoPlay = !!play &&
     ((typeof play.url === "string" && /^https?:\/\//i.test(play.url) && !esLocal(play.url)) || alternativas.length > 0);
 
+  const sinLista = (o) => !o || urlsDe(o, "", 0, []).length === 0;
+  const pendiente = (o) => !!o && typeof o.estado === "string" && PENDIENTE.test(o.estado);
+
   if (!directoPlay) {
     try { per = await api("/vod/perelman?id=" + enc(id)); }
     catch (e) {
@@ -316,11 +344,13 @@ export async function resolve(ref) {
       if (e && e.code === "rate_limited") limitado = true;
       if (e && e.code === "timeout") lento = true;
     }
-    const sinLista = (o) => !o || urlsDe(o, "", 0, []).length === 0;
-    const pendiente = (o) => !!o && typeof o.estado === "string" && /prepar|proces|espera|pend|cola|gener|carg|intent|subi/i.test(o.estado);
+    // Mientras el sitio prepare el capítulo, vuelve a preguntar cada 3 s (Kino da 20 s en total).
     for (let i = 0; i < 5 && sinLista(per) && pendiente(per) && Date.now() - t0 < 13000; i++) {
       await kino.sleep(3000);
-      try { per = await api("/vod/perelman?id=" + enc(id)); }
+      try {
+        per = await api("/vod/perelman?id=" + enc(id));
+        try { kino.log("perelman reintento " + (i + 1) + " estado=" + String(per && per.estado).slice(0, 40)); } catch (e) {}
+      }
       catch (e) { if (e && e.code === "auth_required") throw e; break; }
     }
   }
@@ -344,9 +374,9 @@ export async function resolve(ref) {
   const agrega = (label, url) => {
     if (url && !esLocal(url) && !copias.some((x) => x.url === url)) copias.push({ label, url, mime: mimeDe(url), headers });
   };
-  agrega("HLS", hls);
   agrega("Directo", directo);
   alternativas.forEach((a) => agrega(a.label, a.url));
+  agrega("HLS", hls); // respaldo: se usa si el directo no abre o aún no existe
 
   if (copias.length) {
     const p = copias[0];
@@ -356,11 +386,42 @@ export async function resolve(ref) {
     try { kino.log("copias=" + copias.length + " principal=" + p.label); } catch (e) {}
     return stream;
   }
-  throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : "sin enlace", {
+  const preparando = pendiente(per);
+  throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : preparando ? "en preparación" : "sin enlace", {
     userMessage: lento
       ? "PlayLatam está tardando mucho; vuelve a intentarlo en un momento."
       : limitado
         ? "PlayLatam está limitando las peticiones; espera unos segundos."
-        : "Esta copia no tiene enlace ahora mismo; prueba otra vez en un rato.",
+        : preparando
+          ? "PlayLatam está preparando este capítulo; vuelve a intentarlo en unos segundos."
+          : "Esta copia no tiene enlace ahora mismo; prueba otra vez en un rato.",
   });
+}
+
+// Kino 0.9.88 llama a prepare(ref) mientras la persona lee la página del título (en segundo plano,
+// 15 s, y su respuesta se ignora). Aquí solo se le avisa al sitio para que vaya preparando el
+// capítulo: así, al darle reproducir, ya suele estar listo. Una serie prepara su primer capítulo.
+export async function prepare(ref) {
+  await null;
+  try {
+    let { tipo, id } = trocear(ref);
+    if (!id) return;
+    if (tipo === "s") {
+      const x = await api("/vod/titulo?id=" + enc(id));
+      const ts = (Array.isArray(x.temporadas) ? x.temporadas : [])
+        .filter((t) => t && Number.isFinite(Number(t.n)))
+        .sort((a, b) => Number(a.n) - Number(b.n));
+      const primera = ts.length ? ts[0] : null;
+      const caps = primera && Array.isArray(primera.capitulos) && primera.capitulos.length
+        ? primera.capitulos
+        : (Array.isArray(x.capitulos) ? x.capitulos : []);
+      if (!caps.length || !caps[0].id) return;
+      id = caps[0].id;
+    }
+    try { await api("/vod/play?id=" + enc(id)); } catch (e) {}
+    try { await api("/vod/perelman?id=" + enc(id)); } catch (e) {}
+    try { kino.log("prepare listo " + tipo); } catch (e) {}
+  } catch (e) {
+    try { kino.log("prepare falló " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
+  }
 }
