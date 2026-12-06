@@ -1,7 +1,7 @@
 {
   "id": "epic-plus",
   "name": "Epic+",
-  "version": "1.0.10",
+  "version": "1.0.9",
   "apiVersion": 6,
   "entry": "plugin.js",
   "description": "Películas y series de Epic+, con su catálogo y sus reproductores.",
