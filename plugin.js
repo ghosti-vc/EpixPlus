@@ -209,6 +209,8 @@ export async function episodes(ref) {
   if (!id) throw kino.error("not_found", "ref sin id");
   const x = await api("/vod/titulo?id=" + enc(id));
   if (x.tipo !== "serie") throw kino.error("not_found", "no es una serie");
+  try { kino.log("titulo " + JSON.stringify(x).slice(0, 700)); } catch (e) {}
+
   const temporadas = (Array.isArray(x.temporadas) ? x.temporadas : [])
     .filter((t) => t && Number.isFinite(Number(t.n)))
     .sort((a, b) => Number(a.n) - Number(b.n));
@@ -232,16 +234,7 @@ export async function episodes(ref) {
     }
   }
   caps = caps.filter((c) => c && Number.isFinite(Number(c.n))).sort((a, b) => Number(a.n) - Number(b.n));
-
-  try { kino.log("eps t=" + wanted + " caps=" + caps.length + " orden=" + caps.slice(0, 5).map((c) => c.n).join(",")); } catch (e) {}
-  try { kino.log("cap ejemplo " + JSON.stringify(caps[0] || {}).slice(0, 300)); } catch (e) {}
-
-  const dur = {};
-  for (const c of caps) {
-    const m = Number(c.duracion_min || c.duracion || c.minutos || 0);
-    if (m > 0) dur[c.id] = m;
-  }
-  await set("dur", JSON.stringify(dur));
+  try { kino.log("eps t=" + wanted + " caps=" + caps.length); } catch (e) {}
 
   return {
     series: {
@@ -251,6 +244,7 @@ export async function episodes(ref) {
       backdrop: x.fondo || fondo(id),
       genres: genresOf(x.generos),
       year: x.anio || undefined,
+      runtimeMinutes: Number(x.duracion_min || x.duracion || 0) || undefined,
     },
     episodes: caps.map((c) => ({
       id: saneado("e|" + c.id),
@@ -259,7 +253,7 @@ export async function episodes(ref) {
       number: Number(c.n),
       title: c.nombre || "Capítulo " + c.n,
       still: fondo(c.id),
-      runtimeMinutes: dur[c.id] || undefined,
+      runtimeMinutes: Number(c.duracion_min || c.duracion || 0) || undefined,
     })),
     seasons: temporadas.map((t) => ({
       id: "s" + t.n,
@@ -297,15 +291,6 @@ function urlsDe(o, key, depth, out) {
   return out;
 }
 
-async function duracionDe(id) {
-  try {
-    const d = JSON.parse((await get("dur")) || "{}");
-    const m = Number(d[id] || 0);
-    if (m > 0) return Math.round(m * 60000);
-  } catch (e) {}
-  return undefined;
-}
-
 export async function resolve(ref) {
   const t0 = Date.now();
   const { id } = trocear(ref);
@@ -318,6 +303,7 @@ export async function resolve(ref) {
     if (e && e.code === "auth_required") throw e;
     if (e && e.code === "rate_limited") limitado = true;
     if (e && e.code === "timeout") lento = true;
+    await kino.sleep(1200);
   }
 
   const alternativas = [];
@@ -336,6 +322,7 @@ export async function resolve(ref) {
       if (e && e.code === "rate_limited") limitado = true;
       if (e && e.code === "timeout") lento = true;
     }
+    try { kino.log("perelman " + JSON.stringify(per).slice(0, 400)); } catch (e) {}
     const sinLista = (o) => !o || urlsDe(o, "", 0, []).length === 0;
     const pendiente = (o) => !!o && typeof o.estado === "string" && /prepar|proces|espera|pend|cola|gener|carg|intent|subi/i.test(o.estado);
     for (let i = 0; i < 5 && sinLista(per) && pendiente(per) && Date.now() - t0 < 13000; i++) {
@@ -371,11 +358,9 @@ export async function resolve(ref) {
   if (copias.length) {
     const p = copias[0];
     const stream = { url: p.url, mime: p.mime, headers, label: p.label };
-    const dur = await duracionDe(id);
-    if (dur) stream.durationMs = dur;
     if (subtitles.length) stream.subtitles = subtitles;
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
-    try { kino.log("copias=" + copias.length + " dur=" + (dur || 0)); } catch (e) {}
+    try { kino.log("copias=" + copias.length); } catch (e) {}
     return stream;
   }
   throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : "sin enlace", {
