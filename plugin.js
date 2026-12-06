@@ -330,6 +330,33 @@ async function duracionDe(url, headers) {
   }
 }
 
+async function radiografia(url) {
+  try {
+    const h = { "User-Agent": UA, Referer: BASES[0] + "/", Accept: "*/*" };
+    let r = await kino.fetch(url, { headers: h });
+    let t = r && r.status === 200 ? await cuerpo(r) : "";
+    if (/#EXT-X-STREAM-INF/i.test(t)) {
+      const ls = t.split(/\r?\n/);
+      const i = ls.findIndex((l) => /^#EXT-X-STREAM-INF/i.test(l));
+      const v = (ls.slice(i + 1).find((l) => l && l.trim() && l.charAt(0) !== "#") || "").trim();
+      if (v) { r = await kino.fetch(absoluta(url, v), { headers: h }); t = r && r.status === 200 ? await cuerpo(r) : ""; }
+    }
+    if (!t) { kino.log("radiografia vacia"); return; }
+    const ls = t.split(/\r?\n/).filter(Boolean);
+    const tags = [...new Set(ls.filter((l) => l.charAt(0) === "#").map((l) => l.split(/[:,]/)[0]))].join(" ");
+    const segs = ls.filter((l) => l.charAt(0) !== "#").length;
+    let dur = 0; const re = /#EXTINF:\s*([\d.]+)/g; let m;
+    while ((m = re.exec(t))) dur += Number(m[1]);
+    const tipo = (/#EXT-X-PLAYLIST-TYPE:(\w+)/.exec(t) || [])[1] || "-";
+    const objetivo = (/#EXT-X-TARGETDURATION:(\d+)/.exec(t) || [])[1] || "-";
+    const fin = /#EXT-X-ENDLIST/.test(t);
+    const ultima = ls[ls.length - 1].charAt(0) === "#" ? ls[ls.length - 1].split(/[:,]/)[0] : "segmento";
+    kino.log("radiografia endlist=" + fin + " tipo=" + tipo + " segs=" + segs + " dur=" + Math.round(dur) + "s target=" + objetivo + " ultima=" + ultima + " tags=" + tags);
+  } catch (e) {
+    try { kino.log("radiografia fallo " + ((e && e.message) || e)); } catch (e2) {}
+  }
+}
+
 export async function resolve(ref) {
   const t0 = Date.now();
   tope = t0 + 15500;
@@ -393,6 +420,7 @@ export async function resolve(ref) {
     const stream = { url: p.url, mime: p.mime, headers, label: p.label };
     if (subtitles.length) stream.subtitles = subtitles;
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
+    if (/mpegurl/i.test(p.mime) && Date.now() - t0 < 9000) await radiografia(p.url);
     try { kino.log("resolve ok " + (Date.now() - t0) + "ms copias=" + copias.length); } catch (e) {}
     return stream;
   }
