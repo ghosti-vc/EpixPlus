@@ -49,40 +49,23 @@ async function aparato() {
   return a;
 }
 
-function textoDeHtml(h) {
-  const m = /<pre[^>]*>([\s\S]*?)<\/pre>/i.exec(h);
-  const t = m ? m[1] : h;
-  return t.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-}
-
 async function traer(path, headers) {
   const pref = Number(await get("base"));
   const orden = [0, 1];
   if (pref === 0 || pref === 1) orden.sort((a, b) => (a === pref ? -1 : b === pref ? 1 : 0));
   let ultimo = null;
   for (const i of orden) {
-    const url = BASES[i] + path;
-    let caido = false;
     try {
-      const r = await kino.fetch(url, { headers });
+      const r = await kino.fetch(BASES[i] + path, { headers });
       const body = await r.text();
       try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status); } catch (e) {}
       if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: r.status, body };
       if (r.status === 403 && /vpn/i.test(body)) return ultimo;
       if (r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
-      caido = true;
-    } catch (e) { caido = true; ultimo = { status: 0, body: "" }; }
-    if (!caido) continue;
-    try {
-      const p = await kino.browser.page(url, { timeoutMs: 11000 });
-      const body = textoDeHtml(p.html);
-      try { kino.log("page " + i + " st=" + p.status + " len=" + String(p.html || "").length); } catch (e) {}
-      if (p.status === 200 && body.trim().startsWith("{")) { if (pref !== i) await set("base", i); return { status: 200, body }; }
-      ultimo = { status: p.status || 0, body };
     } catch (e) {
-      try { kino.log("page fallo " + ((e && e.code) || e)); } catch (e2) {}
+      try { kino.log("fetch fallo " + i + " " + ((e && e.message) || e)); } catch (e2) {}
+      ultimo = { status: 0, body: "" };
     }
   }
   if (ultimo) return ultimo;
@@ -209,7 +192,6 @@ export async function episodes(ref) {
   if (!id) throw kino.error("not_found", "ref sin id");
   const x = await api("/vod/titulo?id=" + enc(id));
   if (x.tipo !== "serie") throw kino.error("not_found", "no es una serie");
-  try { kino.log("titulo " + JSON.stringify(x).slice(0, 700)); } catch (e) {}
 
   const temporadas = (Array.isArray(x.temporadas) ? x.temporadas : [])
     .filter((t) => t && Number.isFinite(Number(t.n)))
@@ -291,6 +273,45 @@ function urlsDe(o, key, depth, out) {
   return out;
 }
 
+const absoluta = (base, rel) => {
+  if (/^https?:\/\//i.test(rel)) return rel;
+  const b = String(base).replace(/[?#].*$/, "");
+  if (rel.charAt(0) === "/") {
+    const m = /^(https?:\/\/[^/]+)/i.exec(b);
+    return m ? m[1] + rel : b;
+  }
+  return b.slice(0, b.lastIndexOf("/") + 1) + rel;
+};
+
+async function duracionDe(url, headers) {
+  try {
+    const r = await kino.fetch(url, { headers });
+    if (!r || r.status !== 200) return 0;
+    let t = String(r.text || "");
+    if (/#EXT-X-STREAM-INF/i.test(t)) {
+      const lineas = t.split(/\r?\n/);
+      for (let i = 0; i < lineas.length; i++) {
+        if (/^#EXT-X-STREAM-INF/i.test(lineas[i])) {
+          const v = (lineas.slice(i + 1).find((l) => l && l.trim() && l.charAt(0) !== "#") || "").trim();
+          if (v) {
+            const r2 = await kino.fetch(absoluta(url, v), { headers });
+            if (r2 && r2.status === 200) t = String(r2.text || "");
+          }
+          break;
+        }
+      }
+    }
+    let ms = 0;
+    const re = /#EXTINF:\s*([\d.]+)/g;
+    let m;
+    while ((m = re.exec(t))) ms += Number(m[1]) * 1000;
+    return Math.round(ms);
+  } catch (e) {
+    try { kino.log("duración fallo " + ((e && e.code) || e)); } catch (e2) {}
+    return 0;
+  }
+}
+
 export async function resolve(ref) {
   const t0 = Date.now();
   const { id } = trocear(ref);
@@ -322,7 +343,6 @@ export async function resolve(ref) {
       if (e && e.code === "rate_limited") limitado = true;
       if (e && e.code === "timeout") lento = true;
     }
-    try { kino.log("perelman " + JSON.stringify(per).slice(0, 400)); } catch (e) {}
     const sinLista = (o) => !o || urlsDe(o, "", 0, []).length === 0;
     const pendiente = (o) => !!o && typeof o.estado === "string" && /prepar|proces|espera|pend|cola|gener|carg|intent|subi/i.test(o.estado);
     for (let i = 0; i < 5 && sinLista(per) && pendiente(per) && Date.now() - t0 < 13000; i++) {
@@ -360,7 +380,14 @@ export async function resolve(ref) {
     const stream = { url: p.url, mime: p.mime, headers, label: p.label };
     if (subtitles.length) stream.subtitles = subtitles;
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
-    try { kino.log("copias=" + copias.length); } catch (e) {}
+    if (/mpegurl/i.test(p.mime)) {
+      const dur = await duracionDe(p.url, headers);
+      if (dur > 60000) {
+        stream.durationMs = dur;
+        stream.skip = { endingStartMs: Math.max(15000, dur - 35000) };
+      }
+      try { kino.log("dur=" + Math.round(dur / 1000) + "s copias=" + copias.length); } catch (e) {}
+    }
     return stream;
   }
   throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : "sin enlace", {
