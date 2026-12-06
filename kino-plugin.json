@@ -1,14 +1,14 @@
 {
   "id": "epic-plus",
   "name": "Epic+",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "apiVersion": 6,
   "entry": "plugin.js",
   "description": "Películas y series de Epic+, con su catálogo y sus reproductores.",
   "author": "Ghosti-vc",
-  "browser": "pages",
   "hosts": ["playlatam.site", "api.entrada-sur.workers.dev"],
   "streamHosts": "any",
+  "fetchHosts": "any",
   "capabilities": ["home", "search", "episodes", "resolve"],
   "secrets": {
     "llave": "kino-sealed:v1:d-5qJRQOXql-5i0K92cuRa8Xk_Mk_JKpacYTXZXTnXk4wkdvhS4XCxALqWDu6TrVENpipm1-R5khljmDelSbXxDBHB4VT_2TZen6jS37juxoL1zJNxr05qc9JJU"
