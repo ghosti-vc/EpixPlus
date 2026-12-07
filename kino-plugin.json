@@ -2,7 +2,7 @@
   "id": "epic-plus",
   "name": "Epic+",
   "color": "#B266FF",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "apiVersion": 6,
   "entry": "plugin.js",
   "description": "Películas y series de Epic+, con su catálogo y sus reproductores.",
