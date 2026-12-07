@@ -1,6 +1,7 @@
 {
   "id": "epic-plus",
   "name": "Epic+",
+  "color": "#B266FF",
   "version": "1.2.8",
   "apiVersion": 6,
   "entry": "plugin.js",
