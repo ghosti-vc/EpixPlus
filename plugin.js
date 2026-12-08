@@ -61,6 +61,7 @@ async function traer(path, headers) {
   const orden = [0, 1];
   if (pref === 0 || pref === 1) orden.sort((a, b) => (a === pref ? -1 : b === pref ? 1 : 0));
   let ultimo = null;
+  let caido = null; // primera respuesta 5xx: el error real si el respaldo tampoco sirve
   for (const i of orden) {
     try {
       const r = await kino.fetch(BASES[i] + path, { headers });
@@ -69,12 +70,23 @@ async function traer(path, headers) {
       if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: r.status, body };
       if (r.status === 403 && /vpn/i.test(body)) return ultimo;
-      if (r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
+      if (r.status >= 500) {
+        // servidor caído: probar la siguiente base sin fijar esta como preferida
+        if (!caido) caido = ultimo;
+        continue;
+      }
+      if (r.status !== 0) {
+        // respuesta real (401, 404, 429...). Si antes hubo un 5xx, ese es el error verdadero
+        if (caido) return caido;
+        if (pref !== i) await set("base", i);
+        return ultimo;
+      }
     } catch (e) {
       try { kino.log("fetch fallo " + i + " " + ((e && e.message) || e)); } catch (e2) {}
       ultimo = { status: 0, body: "" };
     }
   }
+  if (caido) return caido;
   if (ultimo) return ultimo;
   throw kino.error("unavailable", "ninguna base respondió");
 }
