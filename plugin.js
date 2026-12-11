@@ -510,7 +510,7 @@ export async function screen({ state }) {
 
 export async function screenEvent({ name, value, caps }) {
   if (name === "open") {
-    return { state: { fase: "aviso" } };
+    return { state: await cargar() };
   }
   if (name === "aceptar") {
     return { state: await cargar() };
