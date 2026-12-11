@@ -369,3 +369,71 @@ export async function resolve(ref) {
         : "Esta copia no tiene enlace ahora mismo; prueba otra vez en un rato.",
   });
 }
+// ---------- Pantalla de entrada: aviso de VPN + catálogo + búsqueda ----------
+
+function chico(it) {
+  return { id: it.id, ref: it.ref, title: it.title, kind: it.kind, year: it.year, poster: it.poster };
+}
+
+export async function screen({ state }) {
+  const buscar = {
+    type: "IconButton", icon: "search", labelText: "Buscar", labelTextEn: "Search", onPressed: "buscar",
+  };
+  const appBar = { type: "AppBar", title: "Epic+", actions: [buscar] };
+
+  if (!state || state.ok !== true) {
+    return {
+      type: "Scaffold",
+      appBar,
+      body: {
+        type: "Column", padding: 24, gap: 16,
+        mainAxisAlignment: "center", crossAxisAlignment: "center",
+        children: [
+          { type: "Icon", name: "warning", color: "primary" },
+          { type: "Text", text: "Desconecta tu VPN para utilizar el plugin.", textEn: "Turn off your VPN to use the plugin.", style: "h3" },
+          { type: "ElevatedButton", labelText: "Aceptar", labelTextEn: "Accept", onPressed: "aceptar" },
+        ],
+      },
+    };
+  }
+
+  const filas = Array.isArray(state.filas) ? state.filas : [];
+  if (!filas.length) {
+    return {
+      type: "Scaffold",
+      appBar,
+      body: {
+        type: "emptyState", title: "Sin catálogo por ahora", titleEn: "No catalog right now",
+        text: "Revisa que la VPN esté apagada y vuelve a abrir.", textEn: "Check that your VPN is off and reopen.", icon: "warning",
+      },
+    };
+  }
+  return {
+    type: "Scaffold",
+    appBar,
+    body: {
+      type: "ListView", key: "inicio",
+      items: filas.map((f, i) => ({
+        type: "titleRail", key: "fila" + i, title: f.title, size: "medium", items: f.items,
+      })),
+    },
+  };
+}
+
+export async function screenEvent({ name, caps }) {
+  if (name === "aceptar") {
+    let filas = [];
+    try {
+      const rows = await home();
+      filas = rows.slice(0, 12).map((r) => ({ title: r.title, items: r.items.slice(0, 14).map(chico) }));
+    } catch (e) {
+      try { kino.log("pantalla: inicio falló " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
+    }
+    return { state: { ok: true, filas } };
+  }
+  if (name === "buscar") {
+    const aqui = Array.isArray(caps) && caps.indexOf("searchHere") >= 0;
+    return { go: aqui ? { search: { q: "" } } : { searchScreen: true } };
+  }
+  return null;
+}
