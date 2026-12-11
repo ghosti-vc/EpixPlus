@@ -378,3 +378,157 @@ export async function resolve(ref) {
         : "Esta copia no tiene enlace ahora mismo; prueba otra vez en un rato.",
   });
 }
+
+// ---------- Pantalla de entrada: aviso de VPN + diseño tipo app de TV + búsqueda ----------
+
+function chico(it) {
+  return { id: it.id, ref: it.ref, title: it.title, kind: it.kind, year: it.year, poster: it.poster };
+}
+
+async function cargar() {
+  try {
+    const rows = await home();
+    let hero = null;
+    const filas = [];
+    for (const r of rows.slice(0, 12)) {
+      const its = (r.items || []).slice(0, 16);
+      if (!its.length) continue;
+      if (!hero) {
+        const h = its[0];
+        hero = {
+          id: h.id, ref: h.ref, kind: h.kind, title: h.title, image: h.backdrop,
+          text: [h.kind === "series" ? "Serie" : "Película", h.year].filter(Boolean).join(" · "),
+        };
+      }
+      filas.push({ title: r.title, items: its.map(chico) });
+    }
+    return { fase: "lista", hero, filas };
+  } catch (e) {
+    try { kino.log("pantalla: inicio falló " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
+    if (esVpn(e)) return { fase: "aviso", vpn: true };
+    return { fase: "lista", filas: [] };
+  }
+}
+
+const BUSCANDO = { ui: [{ show: "cargando" }, { hide: "resultados" }], event: "buscar" };
+
+export async function screen({ state }) {
+  state = state || {};
+  const fase = state.fase;
+  const buscando = state.buscando === true && fase === "lista";
+
+  const appBar = {
+    type: "AppBar", dense: true, title: buscando ? "Buscar" : "Epic+", titleEn: buscando ? "Search" : "Epic+",
+    actions: buscando ? [] : [
+      { type: "IconButton", icon: "search", labelText: "Buscar", labelTextEn: "Search", onPressed: "abrir_busqueda" },
+    ],
+  };
+  if (buscando) {
+    appBar.leading = { type: "IconButton", icon: "arrow_back", labelText: "Cerrar búsqueda", labelTextEn: "Close search", onPressed: "cerrar_busqueda" };
+  }
+
+  if (fase === "aviso") {
+    return {
+      type: "Scaffold", appBar,
+      body: {
+        type: "Column", padding: 24, gap: 16,
+        mainAxisAlignment: "center", crossAxisAlignment: "center",
+        children: [
+          { type: "Icon", name: "warning", color: state.vpn ? "error" : "primary" },
+          { type: "Text", style: "h3", text: "Desconecta tu VPN para poder utilizar el plugin.", textEn: "Turn off your VPN to use the plugin." },
+          { type: "ElevatedButton", labelText: "Aceptar", labelTextEn: "Accept", onPressed: "aceptar" },
+        ],
+      },
+    };
+  }
+
+  if (fase !== "lista") {
+    return {
+      type: "Scaffold", appBar,
+      body: { type: "Column", gap: 16, children: [
+        { type: "Skeleton", shape: "block", height: 240 },
+        { type: "CircularProgressIndicator", text: "Cargando", textEn: "Loading" },
+      ] },
+    };
+  }
+
+  if (buscando) {
+    const res = Array.isArray(state.resultados) ? state.resultados : null;
+    let cuerpo;
+    if (res && res.length) {
+      cuerpo = { type: "titleGrid", key: "cuadricula", items: res, columns: { compact: 4, medium: 6, expanded: 8 } };
+    } else if (res) {
+      cuerpo = { type: "emptyState", title: "Sin resultados", titleEn: "No results", text: "Prueba con otro nombre.", textEn: "Try another name.", icon: "search" };
+    } else {
+      cuerpo = { type: "emptyState", title: "Busca películas y series", titleEn: "Search movies and series", icon: "search" };
+    }
+    return {
+      type: "Scaffold", appBar,
+      body: {
+        type: "Column", gap: 8, children: [
+          {
+            type: "TextField", key: "q", kind: "search", padding: 12, autofocus: true,
+            labelText: "¿Qué quieres ver?", labelTextEn: "What do you want to watch?",
+            trailingIcon: "search", trailingLabel: "Buscar", trailingLabelEn: "Search",
+            onSubmitted: BUSCANDO, onTrailingTap: BUSCANDO,
+          },
+          { type: "Column", key: "cargando", hidden: true, padding: 24, crossAxisAlignment: "center",
+            children: [{ type: "CircularProgressIndicator", text: "Buscando", textEn: "Searching" }] },
+          { type: "Column", key: "resultados", flex: 1, children: [cuerpo] },
+        ],
+      },
+    };
+  }
+
+  const filas = Array.isArray(state.filas) ? state.filas : [];
+  if (!filas.length) {
+    return {
+      type: "Scaffold", appBar,
+      body: { type: "Column", gap: 12, crossAxisAlignment: "center", mainAxisAlignment: "center", children: [
+        { type: "emptyState", title: "Sin catálogo por ahora", titleEn: "No catalog right now", text: "Vuelve a intentarlo en un momento.", textEn: "Try again in a moment.", icon: "warning" },
+        { type: "ElevatedButton", labelText: "Reintentar", labelTextEn: "Retry", onPressed: "recargar" },
+      ] },
+    };
+  }
+
+  const items = [];
+  const hero = state.hero;
+  if (hero && hero.image) {
+    items.push({
+      type: "heroCard", key: "hero", title: hero.title, text: hero.text, image: hero.image,
+      h: { compact: 240, medium: 320, expanded: 320 },
+      buttons: [
+        { type: "ElevatedButton", icon: "play", labelText: "Ver ahora", labelTextEn: "Watch now",
+          onPressed: { go: { title: { ref: hero.ref, kind: hero.kind, id: hero.id, title: hero.title } } } },
+        { type: "TextButton", icon: "search", labelText: "Buscar", labelTextEn: "Search", onPressed: "abrir_busqueda" },
+      ],
+    });
+  }
+  filas.forEach((f, i) => items.push({ type: "titleRail", key: "fila" + i, title: f.title, size: "small", items: f.items }));
+  return { type: "Scaffold", appBar, body: { type: "ListView", key: "inicio", items } };
+}
+
+export async function screenEvent({ name, value, caps }) {
+  if (name === "open") {
+    return { state: { fase: "aviso" } };
+  }
+  if (name === "aceptar") {
+    return { state: await cargar() };
+  }
+  if (name === "recargar") return { state: await cargar() };
+  if (name === "abrir_busqueda") return { state: { buscando: true, resultados: null } };
+  if (name === "cerrar_busqueda") return { state: { buscando: false } };
+  if (name === "buscar") {
+    const q = String(value || "").trim();
+    if (!q) return { ui: [{ hide: "cargando" }, { show: "resultados" }] };
+    let out = [];
+    try {
+      out = (await search(q)).slice(0, 60).map(chico);
+    } catch (e) {
+      try { kino.log("pantalla: búsqueda falló " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
+      if (esVpn(e)) return { state: { fase: "aviso", vpn: true, buscando: false } };
+    }
+    return { state: { resultados: out }, ui: [{ hide: "cargando" }, { show: "resultados" }] };
+  }
+  return null;
+}
