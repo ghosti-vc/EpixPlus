@@ -375,13 +375,28 @@ function chico(it) {
   return { id: it.id, ref: it.ref, title: it.title, kind: it.kind, year: it.year, poster: it.poster };
 }
 
+const esVpn = (e) => /vpn/i.test(String((e && (e.message || "")) || "") + " " + String((e && e.userMessage) || ""));
+
+async function cargar() {
+  try {
+    const rows = await home();
+    const filas = rows.slice(0, 12).map((r) => ({ title: r.title, items: r.items.slice(0, 14).map(chico) }));
+    return { fase: "lista", filas };
+  } catch (e) {
+    try { kino.log("pantalla: inicio falló " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
+    if (esVpn(e)) return { fase: "aviso", vpn: true };
+    return { fase: "lista", filas: [] };
+  }
+}
+
 export async function screen({ state }) {
   const buscar = {
     type: "IconButton", icon: "search", labelText: "Buscar", labelTextEn: "Search", onPressed: "buscar",
   };
   const appBar = { type: "AppBar", title: "Epic+", actions: [buscar] };
+  const fase = state && state.fase;
 
-  if (!state || state.ok !== true) {
+  if (fase === "aviso") {
     return {
       type: "Scaffold",
       appBar,
@@ -389,12 +404,20 @@ export async function screen({ state }) {
         type: "Column", padding: 24, gap: 16,
         mainAxisAlignment: "center", crossAxisAlignment: "center",
         children: [
-          { type: "Icon", name: "warning", color: "primary" },
-          { type: "Text", text: "Desconecta tu VPN para utilizar el plugin.", textEn: "Turn off your VPN to use the plugin.", style: "h3" },
+          { type: "Icon", name: "warning", color: state.vpn ? "error" : "primary" },
+          {
+            type: "Text", style: "h3",
+            text: state.vpn ? "Tu VPN sigue encendida. Desconéctala para utilizar el plugin." : "Desconecta tu VPN para utilizar el plugin.",
+            textEn: state.vpn ? "Your VPN is still on. Turn it off to use the plugin." : "Turn off your VPN to use the plugin.",
+          },
           { type: "ElevatedButton", labelText: "Aceptar", labelTextEn: "Accept", onPressed: "aceptar" },
         ],
       },
     };
+  }
+
+  if (fase !== "lista") {
+    return { type: "Scaffold", appBar, body: { type: "CircularProgressIndicator", text: "Cargando", textEn: "Loading" } };
   }
 
   const filas = Array.isArray(state.filas) ? state.filas : [];
@@ -404,7 +427,7 @@ export async function screen({ state }) {
       appBar,
       body: {
         type: "emptyState", title: "Sin catálogo por ahora", titleEn: "No catalog right now",
-        text: "Revisa que la VPN esté apagada y vuelve a abrir.", textEn: "Check that your VPN is off and reopen.", icon: "warning",
+        text: "Vuelve a abrir en un momento.", textEn: "Reopen in a moment.", icon: "warning",
       },
     };
   }
@@ -421,15 +444,14 @@ export async function screen({ state }) {
 }
 
 export async function screenEvent({ name, caps }) {
+  if (name === "open") {
+    // El aviso sale solo la primera vez, o cuando el servidor rechaza por VPN.
+    if ((await get("avisado")) !== "1") return { state: { fase: "aviso" } };
+    return { state: await cargar() };
+  }
   if (name === "aceptar") {
-    let filas = [];
-    try {
-      const rows = await home();
-      filas = rows.slice(0, 12).map((r) => ({ title: r.title, items: r.items.slice(0, 14).map(chico) }));
-    } catch (e) {
-      try { kino.log("pantalla: inicio falló " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
-    }
-    return { state: { ok: true, filas } };
+    await set("avisado", "1");
+    return { state: await cargar() };
   }
   if (name === "buscar") {
     const aqui = Array.isArray(caps) && caps.indexOf("searchHere") >= 0;
