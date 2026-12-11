@@ -2,7 +2,7 @@
   "id": "epic-plus",
   "name": "Epic+",
   "color": "#B266FF",
-  "version": "1.5.1",
+  "version": "1.5.3",
   "icon": "Imagen.png",
   "apiVersion": 6,
   "entry": "plugin.js",
@@ -14,11 +14,5 @@
   "capabilities": ["home", "search", "episodes", "resolve"],
   "secrets": {
     "llave": "kino-sealed:v1:d-5qJRQOXql-5i0K92cuRa8Xk_Mk_JKpacYTXZXTnXk4wkdvhS4XCxALqWDu6TrVENpipm1-R5khljmDelSbXxDBHB4VT_2TZen6jS37juxoL1zJNxr05qc9JJU"
-  },
-  "enhancements": {
-    "14": {
-      "capabilities": ["screen"],
-      "screen": { "label": "Epic+", "labelEn": "Epic+", "icon": "play", "menuOpens": "screen" }
-    }
   }
 }
