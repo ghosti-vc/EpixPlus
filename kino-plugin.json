@@ -3,7 +3,7 @@
   "name": "Epic+ Movie",
   "color": "#B266FF",
   "version": "2.3.2",
-  "icon": "Imagen.png",
+  "icon": "Epic.png",
   "apiVersion": 6,
   "entry": "plugin.js",
   "description": "Películas y series de Epic+, con su catálogo y sus reproductores.",
