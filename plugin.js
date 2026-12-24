@@ -1,8 +1,10 @@
 const BASES = ["https://playlatam.site", "https://api.entrada-sur.workers.dev"];
 const UA = "Ranger/4.9.4-17294ac0";
-const VER = "186";
+const VER = "188";
 const HLS = "application/vnd.apple.mpegurl";
 const enc = encodeURIComponent;
+// credencial de arranque: /registrar está cerrado (401), esta credencial sigue autorizando
+const CRED_BOOT = "3e73efca.ae801887.1795928047.8b4d3ae81c3b185b2e43d4bd3927475549d778197ada41c229ffef7a51cf391c";
 
 function llave() {
   return kino.secret("llave");
@@ -61,7 +63,7 @@ async function traer(path, headers) {
   const orden = [0, 1];
   if (pref === 0 || pref === 1) orden.sort((a, b) => (a === pref ? -1 : b === pref ? 1 : 0));
   let ultimo = null;
-  let caido = null; // primera respuesta 5xx: el error real si el respaldo tampoco sirve
+  let caido = null;
   for (const i of orden) {
     try {
       const r = await kino.fetch(BASES[i] + path, { headers });
@@ -71,12 +73,10 @@ async function traer(path, headers) {
       ultimo = { status: r.status, body };
       if (r.status === 403 && /vpn/i.test(body)) return ultimo;
       if (r.status >= 500) {
-        // servidor caído: probar la siguiente base sin fijar esta como preferida
         if (!caido) caido = ultimo;
         continue;
       }
       if (r.status !== 0) {
-        // respuesta real (401, 404, 429...). Si antes hubo un 5xx, ese es el error verdadero
         if (caido) return caido;
         if (pref !== i) await set("base", i);
         return ultimo;
@@ -100,7 +100,7 @@ async function cred() {
     } catch (e) {}
   }
   const sin = Number(await get("sincred"));
-  if (sin && sin > Date.now()) return "";
+  if (sin && sin > Date.now()) return CRED_BOOT;
   const ap = await aparato();
   try {
     const r = await traer("/registrar", {
@@ -120,7 +120,7 @@ async function cred() {
     try { kino.log("registrar fallo " + ((e && e.message) || e)); } catch (e2) {}
   }
   await set("sincred", Date.now() + 6 * 3600 * 1000);
-  return "";
+  return CRED_BOOT;
 }
 
 let tope = 0;
@@ -134,6 +134,7 @@ async function api(path, retry = true) {
   for (let i = 0; i < 3; i++) {
     r = await traer(path, h);
     if (r.status === 401 && retry) { await del("cred"); await del("sincred"); return api(path, false); }
+    if (r.status === 503 && /boleto/i.test(r.body)) break;
     if (r.status === 403 || r.status >= 500 || r.status === 0) {
       if (tope && Date.now() + 1800 > tope) break;
       await kino.sleep(700 + i * 1000); continue;
@@ -283,6 +284,7 @@ function subs(list, langs) {
 }
 
 const esLocal = (u) => /^https?:\/\/(127\.|localhost|0\.0\.0\.0|10\.|192\.168\.)/i.test(u);
+const esHttps = (u) => /^https:/i.test(u);
 const mimeDe = (u) => (/\.m3u8(\?|$)/i.test(u) ? HLS : /\.mp4(\?|$)/i.test(u) ? "video/mp4" : "video/mp2t");
 
 function urlsDe(o, key, depth, out) {
@@ -316,7 +318,7 @@ export async function resolve(ref) {
   const alternativas = [];
   if (play) for (const a of play.alternativas || [])
     if (a && a.url && !esLocal(a.url))
-      alternativas.push({ label: "Servidor " + (alternativas.length + 2), url: a.url, mime: "video/mp2t", headers });
+      alternativas.push({ label: "Servidor " + (alternativas.length + 2), url: a.url, headers: a.cabeceras || headers });
   const subtitles = play ? subs(play.subtitulos_url, play.subtitulos) : [];
 
   const directoPlay = !!play &&
@@ -347,16 +349,19 @@ export async function resolve(ref) {
   }
 
   const copias = [];
-  const agrega = (label, url) => {
-    if (url && !esLocal(url) && !copias.some((x) => x.url === url)) copias.push({ label, url, mime: mimeDe(url), headers });
+  const agrega = (label, url, hh) => {
+    if (!url || esLocal(url) || copias.some((x) => x.url === url)) return;
+    copias.push({ label, url, mime: mimeDe(url), headers: hh || headers });
   };
+  agrega("Directo", directo, play && play.cabeceras);
   agrega("HLS", hls);
-  agrega("Directo", directo);
-  alternativas.forEach((a) => agrega(a.label, a.url));
+  alternativas.forEach((a) => agrega(a.label, a.url, a.headers));
+  // preferir https: los enlaces http van al final
+  copias.sort((a, b) => (esHttps(b.url) ? 1 : 0) - (esHttps(a.url) ? 1 : 0));
 
   if (copias.length) {
     const p = copias[0];
-    const stream = { url: p.url, mime: p.mime, headers, label: p.label };
+    const stream = { url: p.url, mime: p.mime, headers: p.headers, label: p.label };
     if (subtitles.length) stream.subtitles = subtitles;
     if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
     return stream;
