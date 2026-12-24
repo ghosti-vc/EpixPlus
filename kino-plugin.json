@@ -8,7 +8,7 @@
   "entry": "plugin.js",
   "description": "Películas y series de Epic+, con su catálogo y sus reproductores.",
   "author": "Ghosti-vc",
-  "hosts": ["playlatam.site", "api.entrada-sur.workers.dev", "176.123.9.41", "176.123.10.230", "176.123.5.243", "85.121.149.55", "176.125.242.94", "85.121.177.41"],
+  "hosts": ["playlatam.site", "api.entrada-sur.workers.dev"],
   "streamHosts": "any",
   "fetchHosts": "any",
   "capabilities": ["home", "search", "episodes", "resolve"],
