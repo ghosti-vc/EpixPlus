@@ -51,6 +51,13 @@ async function aparato() {
   return a;
 }
 
+async function rotarAparato() {
+  const a = marca();
+  await set("aparato", a);
+  await del("cred");
+  return a;
+}
+
 async function cuerpo(r) {
   try { if (r && typeof r.text === "function") return await r.text(); } catch (e) {}
   if (r && typeof r.text === "string") return r.text;
@@ -101,23 +108,29 @@ async function cred() {
   }
   const sin = Number(await get("sincred"));
   if (sin && sin > Date.now()) return CRED_BOOT;
-  const ap = await aparato();
-  try {
-    const r = await traer("/registrar", {
-      headers: { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA },
-    });
-    try { kino.log("registrar estado=" + r.status); } catch (e) {}
-    if (r.status === 200) {
-      const j = JSON.parse(r.body);
-      if (j && j.credencial) {
-        const dias = Math.max(1, Number(j.dura_dias) || 180);
-        await set("cred", JSON.stringify({ cred: j.credencial, caduca: Math.floor(Date.now() / 1000) + dias * 86400 - 3600 }));
-        await del("sincred");
-        return j.credencial;
+  for (let intento = 0; intento < 2; intento++) {
+    const ap = intento === 0 ? await aparato() : await rotarAparato();
+    try {
+      const r = await traer("/registrar", {
+        headers: { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA },
+      });
+      try { kino.log("registrar estado=" + r.status + " intento=" + intento); } catch (e) {}
+      if (r.status === 200) {
+        const j = JSON.parse(r.body);
+        if (j && j.credencial) {
+          const dias = Math.max(1, Number(j.dura_dias) || 180);
+          await set("cred", JSON.stringify({ cred: j.credencial, caduca: Math.floor(Date.now() / 1000) + dias * 86400 - 3600 }));
+          await del("sincred");
+          return j.credencial;
+        }
       }
+      // solo se rota si el rechazo es por aparato marcado
+      if (r.status === 401 && /usuario y contrase/i.test(r.body) && intento === 0) continue;
+      break;
+    } catch (e) {
+      try { kino.log("registrar fallo " + ((e && e.message) || e)); } catch (e2) {}
+      break;
     }
-  } catch (e) {
-    try { kino.log("registrar fallo " + ((e && e.message) || e)); } catch (e2) {}
   }
   await set("sincred", Date.now() + 6 * 3600 * 1000);
   return CRED_BOOT;
