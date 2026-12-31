@@ -1,5 +1,5 @@
 const BASES = ["https://playlatam.site", "https://api.entrada-sur.workers.dev"];
-const UA = "Ranger/4.9.4-17294ac0";
+const UA = "Dalvik/2.1.0 (Linux; U; Android 12; SM-G970U1 Build/SP1A.210812.016)";
 const VER = "188";
 const HLS = "application/vnd.apple.mpegurl";
 const enc = encodeURIComponent;
@@ -51,11 +51,15 @@ async function aparato() {
   return a;
 }
 
-async function rotarAparato() {
-  const a = marca();
-  await set("aparato", a);
-  await del("cred");
-  return a;
+async function cred() {
+  const saved = await get("cred");
+  if (saved) {
+    try {
+      const c = JSON.parse(saved);
+      if (c && c.caduca * 1000 > Date.now() + 60000) return c.cred || "";
+    } catch (e) {}
+  }
+  return CRED_BOOT;
 }
 
 async function cuerpo(r) {
@@ -75,7 +79,6 @@ async function traer(path, headers) {
     try {
       const r = await kino.fetch(BASES[i] + path, { headers });
       const body = await cuerpo(r);
-      try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status); } catch (e) {}
       if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
       ultimo = { status: r.status, body };
       if (r.status === 403 && /vpn/i.test(body)) return ultimo;
@@ -89,51 +92,12 @@ async function traer(path, headers) {
         return ultimo;
       }
     } catch (e) {
-      try { kino.log("fetch fallo " + i + " " + ((e && e.message) || e)); } catch (e2) {}
       ultimo = { status: 0, body: "" };
     }
   }
   if (caido) return caido;
   if (ultimo) return ultimo;
   throw kino.error("unavailable", "ninguna base respondió");
-}
-
-async function cred() {
-  const saved = await get("cred");
-  if (saved) {
-    try {
-      const c = JSON.parse(saved);
-      if (c && c.caduca * 1000 > Date.now() + 60000) return c.cred || "";
-    } catch (e) {}
-  }
-  const sin = Number(await get("sincred"));
-  if (sin && sin > Date.now()) return CRED_BOOT;
-  for (let intento = 0; intento < 2; intento++) {
-    const ap = intento === 0 ? await aparato() : await rotarAparato();
-    try {
-      const r = await traer("/registrar", {
-        headers: { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA },
-      });
-      try { kino.log("registrar estado=" + r.status + " intento=" + intento); } catch (e) {}
-      if (r.status === 200) {
-        const j = JSON.parse(r.body);
-        if (j && j.credencial) {
-          const dias = Math.max(1, Number(j.dura_dias) || 180);
-          await set("cred", JSON.stringify({ cred: j.credencial, caduca: Math.floor(Date.now() / 1000) + dias * 86400 - 3600 }));
-          await del("sincred");
-          return j.credencial;
-        }
-      }
-      // solo se rota si el rechazo es por aparato marcado
-      if (r.status === 401 && /usuario y contrase/i.test(r.body) && intento === 0) continue;
-      break;
-    } catch (e) {
-      try { kino.log("registrar fallo " + ((e && e.message) || e)); } catch (e2) {}
-      break;
-    }
-  }
-  await set("sincred", Date.now() + 6 * 3600 * 1000);
-  return CRED_BOOT;
 }
 
 let tope = 0;
@@ -146,7 +110,7 @@ async function api(path, retry = true) {
   let r = null;
   for (let i = 0; i < 3; i++) {
     r = await traer(path, h);
-    if (r.status === 401 && retry) { await del("cred"); await del("sincred"); return api(path, false); }
+    if (r.status === 401 && retry) { await del("cred"); return api(path, false); }
     if (r.status === 503 && /boleto/i.test(r.body)) break;
     if (r.status === 403 || r.status >= 500 || r.status === 0) {
       if (tope && Date.now() + 1800 > tope) break;
@@ -201,9 +165,7 @@ export async function home() {
       if (its.length) rows.push({ id: "row-" + rows.length, title: f.titulo || f.seccion || "Destacados", genre: its[0].kind === "series" ? "series" : "peliculas", items: its });
       if (rows.length >= 20) break;
     }
-  } catch (e) {
-    try { kino.log("inicio falló " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
-  }
+  } catch (e) {}
   if (!rows.length) {
     const j = await api("/vod/buscar?q=la");
     const items = (j.items || []).filter((x) => x && x.id && (x.tipo === "pelicula" || x.tipo === "serie")).slice(0, 40).map(item);
@@ -220,9 +182,7 @@ export async function search(query) {
   const q = String((query && query.q) || (typeof query === "string" ? query : "") || "").trim();
   if (!q) return [];
   const j = await api("/vod/buscar?q=" + enc(q));
-  const its = (j.items || []).filter((x) => x && x.id && (x.tipo === "pelicula" || x.tipo === "serie")).slice(0, 100).map(item);
-  try { kino.log("buscar q=" + q + " items=" + (j.items || []).length + " validos=" + its.length); } catch (e) {}
-  return its;
+  return (j.items || []).filter((x) => x && x.id && (x.tipo === "pelicula" || x.tipo === "serie")).slice(0, 100).map(item);
 }
 
 export async function episodes(ref) {
@@ -254,7 +214,6 @@ export async function episodes(ref) {
     }
   }
   caps = caps.filter((c) => c && Number.isFinite(Number(c.n))).sort((a, b) => Number(a.n) - Number(b.n));
-  try { kino.log("eps t=" + wanted + " caps=" + caps.length); } catch (e) {}
 
   return {
     series: {
@@ -369,7 +328,6 @@ export async function resolve(ref) {
   agrega("Directo", directo, play && play.cabeceras);
   agrega("HLS", hls);
   alternativas.forEach((a) => agrega(a.label, a.url, a.headers));
-  // preferir https: los enlaces http van al final
   copias.sort((a, b) => (esHttps(b.url) ? 1 : 0) - (esHttps(a.url) ? 1 : 0));
 
   if (copias.length) {
