@@ -392,8 +392,8 @@ export async function read(p) {
     cab.Range = "bytes=" + off + "-" + (off + len - 1);
     const r = await kino.fetch(o.u, { headers: cab });
     if (r.status !== 200 && r.status !== 206) throw kino.error("unavailable", "segmento " + r.status);
-    return r.base64();
+    return { bytes: r.base64() };
   }
   const txt = String(o.b || "");
-  return b64(txt.slice(off, off + len));
+  return { bytes: b64(txt.slice(off, off + len)) };
 }
