@@ -2,14 +2,27 @@
   "id": "epic-plus",
   "name": "Epic+",
   "color": "#B266FF",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "icon": "epic.png",
   "apiVersion": 13,
   "entry": "plugin.js",
   "description": "Películas y series de Epic+, con su catálogo y sus reproductores.",
   "author": "Ghosti-vc",
-  "hosts": ["playlatam.site", "api.entrada-sur.workers.dev", "grigoriperelman69.space", "p16.tiktokcdn.com", "p16-common.tiktokcdn-eu.com"],
+  "hosts": [
+    "playlatam.site",
+    "api.entrada-sur.workers.dev",
+    "grigoriperelman69.space",
+    "p16.tiktokcdn.com",
+    "p16-common.tiktokcdn-eu.com"
+  ],
   "streamHosts": "any",
   "fetchHosts": "any",
-  "capabilities": ["home", "search", "browse", "episodes", "resolve", "byteSource"]
+  "capabilities": [
+    "home",
+    "search",
+    "browse",
+    "episodes",
+    "resolve",
+    "byteSource"
+  ]
 }
